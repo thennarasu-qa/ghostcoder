@@ -2,17 +2,31 @@
   "name": "ghostcoder-for-qa",
   "displayName": "GhostCoder for QA",
   "description": "AI ghost-text for test automation: writes Playwright tests with dummy locators, captures real locators from the browser and source code (with your permission), adds plain-English test cases, and sets up Excel data-driven tests. Works with a local Ollama model or any OpenAI-compatible API. With testwhisper: security checks of your test site and security test cases (OWASP Top 10).",
-  "version": "1.2.0",
-  "homepage": "https://whisperstudio.pro/ghostcoder/",
+  "version": "1.12.0",
   "publisher": "ghostcoder-qa",
+  "license": "MIT",
   "author": {
     "name": "Thennarasu Dinamani",
     "email": "tarasu2008@gmail.com"
   },
-  "license": "MIT",
-  "engines": {
-    "vscode": "^1.80.0"
+  "homepage": "https://whisperstudio.pro/ghostcoder/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tarasu2008Guidesly/ghostcoder.git"
   },
+  "bugs": {
+    "url": "https://github.com/tarasu2008Guidesly/ghostcoder/issues"
+  },
+  "sponsor": {
+    "url": "https://github.com/sponsors/tarasu2008Guidesly"
+  },
+  "qna": "marketplace",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#0F172A",
+    "theme": "dark"
+  },
+  "pricing": "Free",
   "categories": [
     "Testing",
     "AI",
@@ -36,8 +50,13 @@
     "cypress",
     "selenium",
     "security",
-    "owasp"
+    "owasp",
+    "python",
+    "pytest"
   ],
+  "engines": {
+    "vscode": "^1.80.0"
+  },
   "activationEvents": [
     "onStartupFinished",
     "onView:ghostcoderTests"
@@ -45,6 +64,11 @@
   "main": "./extension.js",
   "contributes": {
     "commands": [
+      {
+        "command": "ghostcoder.actions",
+        "title": "GhostCoder: Actions",
+        "icon": "$(tools)"
+      },
       {
         "command": "ghostcoder.stop",
         "title": "GhostCoder: Stop (generation / browser capture)"
@@ -67,7 +91,8 @@
       },
       {
         "command": "ghostcoder.runFile",
-        "title": "GhostCoder: Run Tests in This File"
+        "title": "GhostCoder: Run This File",
+        "icon": "$(play)"
       },
       {
         "command": "ghostcoder.runTest",
@@ -79,7 +104,8 @@
       },
       {
         "command": "ghostcoder.writeTest",
-        "title": "GhostCoder: Write Test for TC Comment"
+        "title": "GhostCoder: Write This Test",
+        "icon": "$(sparkle)"
       },
       {
         "command": "ghostcoder.rebuildFromSteps",
@@ -103,7 +129,8 @@
       },
       {
         "command": "ghostcoder.convertToPom",
-        "title": "GhostCoder: Convert Test to Page Object"
+        "title": "GhostCoder: Convert to Page Object Model",
+        "icon": "$(symbol-class)"
       },
       {
         "command": "ghostcoder.fixTestStructure",
@@ -127,19 +154,23 @@
       },
       {
         "command": "ghostcoder.resolveLocators",
-        "title": "GhostCoder: Resolve Dummy Locators (open browser / scan code)"
+        "title": "GhostCoder: Resolve TODO Locators",
+        "icon": "$(target)"
       },
       {
         "command": "ghostcoder.capturePage",
-        "title": "GhostCoder: Capture Page → Page Object"
+        "title": "GhostCoder: Capture Page Locators",
+        "icon": "$(device-camera)"
       },
       {
         "command": "ghostcoder.addTestCases",
-        "title": "GhostCoder: Add Plain-English Test Cases"
+        "title": "GhostCoder: Add Test Case Comments",
+        "icon": "$(list-ordered)"
       },
       {
         "command": "ghostcoder.exportTestCases",
-        "title": "GhostCoder: Export Test Cases (Excel CSV + Markdown)"
+        "title": "GhostCoder: Export Test Cases (CSV / Markdown)",
+        "icon": "$(file-symlink-file)"
       },
       {
         "command": "ghostcoder.createExcelData",
@@ -159,7 +190,8 @@
       },
       {
         "command": "ghostcoder.exportFramework",
-        "title": "GhostCoder: Export Tests to Cypress / Selenium / WebdriverIO"
+        "title": "GhostCoder: Convert to Cypress / Selenium / WDIO / pytest",
+        "icon": "$(export)"
       },
       {
         "command": "ghostcoder.refreshPanel",
@@ -208,6 +240,21 @@
       {
         "command": "ghostcoder.twSecurityCases",
         "title": "GhostCoder: Security cases"
+      },
+      {
+        "command": "ghostcoder.fixIndentation",
+        "title": "GhostCoder: Fix Indentation",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "ghostcoder.fixErrors",
+        "title": "GhostCoder: Fix Errors in This File",
+        "icon": "$(wrench)"
+      },
+      {
+        "command": "ghostcoder.fixLint",
+        "title": "GhostCoder: Fix Lint Warnings",
+        "icon": "$(checklist)"
       }
     ],
     "keybindings": [
@@ -227,6 +274,12 @@
         "command": "ghostcoder.stop",
         "key": "ctrl+alt+s",
         "mac": "cmd+alt+s"
+      },
+      {
+        "command": "ghostcoder.actions",
+        "key": "ctrl+alt+g",
+        "mac": "cmd+alt+g",
+        "when": "editorTextFocus"
       }
     ],
     "configuration": {
@@ -428,6 +481,11 @@
           "type": "string",
           "default": "",
           "description": "Optional bigger model just for understanding test cases (e.g. qwen2.5-coder:7b). Grey text keeps using the fast model. Empty = same model."
+        },
+        "ghostcoder.pythonMaxLineLength": {
+          "type": "number",
+          "default": 100,
+          "description": "Longest line GhostCoder leaves alone when tidying a Python file. Match your linter (pylint and flake8 commonly use 100 or 120)."
         }
       }
     },
@@ -476,6 +534,11 @@
       ],
       "editor/context": [
         {
+          "command": "ghostcoder.actions",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "ghostcoder@0"
+        },
+        {
           "command": "ghostcoder.apiTests",
           "group": "ghostcoder@0",
           "when": "editorHasSelection"
@@ -483,12 +546,12 @@
         {
           "command": "ghostcoder.resolveLocators",
           "group": "ghostcoder@1",
-          "when": "resourceFilename =~ /\\.(spec|test|page)\\.[jt]s$/"
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact"
         },
         {
           "command": "ghostcoder.addTestCases",
           "group": "ghostcoder@2",
-          "when": "resourceFilename =~ /\\.(spec|test)\\.[jt]s$/"
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact"
         },
         {
           "command": "ghostcoder.writeTestFromSelection",
@@ -499,6 +562,41 @@
           "command": "ghostcoder.securityCases",
           "group": "ghostcoder@9",
           "when": "resourcePath =~ /[\\\\/]tests[\\\\/]cases[\\\\/].*\\.(md|txt)$/"
+        },
+        {
+          "command": "ghostcoder.writeTest",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "ghostcoder@3"
+        },
+        {
+          "command": "ghostcoder.exportFramework",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "ghostcoder@4"
+        },
+        {
+          "command": "ghostcoder.convertToPom",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "ghostcoder@5"
+        },
+        {
+          "command": "ghostcoder.exportTestCases",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "ghostcoder@6"
+        },
+        {
+          "command": "ghostcoder.capturePage",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "ghostcoder@7"
+        },
+        {
+          "command": "ghostcoder.fixIndentation",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "ghostcoder@8"
+        },
+        {
+          "command": "ghostcoder.fixErrors",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "ghostcoder@8b"
         }
       ],
       "explorer/context": [
@@ -551,6 +649,80 @@
           "when": "view == ghostcoderTests && viewItem == ghostcoderFile",
           "group": "inline@1"
         }
+      ],
+      "editor/title": [
+        {
+          "command": "ghostcoder.actions",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "navigation@1"
+        },
+        {
+          "submenu": "ghostcoder.titleMenu",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "navigation@2"
+        }
+      ],
+      "ghostcoder.titleMenu": [
+        {
+          "command": "ghostcoder.fixErrors",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "1_fix@1"
+        },
+        {
+          "command": "ghostcoder.fixIndentation",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "1_fix@2"
+        },
+        {
+          "command": "ghostcoder.fixLint",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "1_fix@3"
+        },
+        {
+          "command": "ghostcoder.writeTest",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "2_write@1"
+        },
+        {
+          "command": "ghostcoder.writeTestFromSelection",
+          "group": "2_write@2",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact"
+        },
+        {
+          "command": "ghostcoder.addTestCases",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "2_write@3"
+        },
+        {
+          "command": "ghostcoder.exportFramework",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "3_convert@1"
+        },
+        {
+          "command": "ghostcoder.convertToPom",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "3_convert@2"
+        },
+        {
+          "command": "ghostcoder.exportTestCases",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "3_convert@3"
+        },
+        {
+          "command": "ghostcoder.resolveLocators",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "4_tools@1"
+        },
+        {
+          "command": "ghostcoder.capturePage",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "4_tools@2"
+        },
+        {
+          "command": "ghostcoder.runFile",
+          "when": "resourceLangId == python || resourceLangId == typescript || resourceLangId == javascript || resourceLangId == typescriptreact || resourceLangId == javascriptreact",
+          "group": "4_tools@3"
+        }
       ]
     },
     "viewsContainers": {
@@ -574,7 +746,14 @@
     "viewsWelcome": [
       {
         "view": "ghostcoderTests",
-        "contents": "No Playwright tests found yet.\n[Setup Wizard](command:ghostcoder.setup)\nIn a .spec.ts file type a comment like  // create test case for login  and press Ctrl+Alt+G."
+        "contents": "No Playwright tests found yet.\n[Setup Wizard](command:ghostcoder.setup)\nIn a .spec.ts file type  // create test case for login  and press Ctrl+Alt+G.\nIn a test_*.py file use a # comment instead:  # TC-101: login works"
+      }
+    ],
+    "submenus": [
+      {
+        "id": "ghostcoder.titleMenu",
+        "label": "GhostCoder",
+        "icon": "$(sparkle)"
       }
     ]
   },
@@ -585,11 +764,5 @@
   },
   "bin": {
     "ghostcoder": "./bin/ghostcoder.js"
-  },
-  "icon": "media/icon.png",
-  "galleryBanner": {
-    "color": "#0F172A",
-    "theme": "dark"
-  },
-  "pricing": "Free"
+  }
 }

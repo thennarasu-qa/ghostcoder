@@ -7,7 +7,7 @@ const path = require('path');
 const providers = require('./lib/providers');
 const ctxEngine = require('./lib/context');
 const tc = require('./lib/tc');
-const { guardTestCode, fixShape, tidyTest } = require('./lib/guard');
+const { guardTestCode, fixShape, tidyTest, fixPythonIndent, reindentPython, fixPythonLint } = require('./lib/guard');
 const { findTodos } = require('./lib/match');
 const { resolveLocators, capturePageObject, knownStartUrl, needsStartUrl, fixStartUrl, readBaseUrl, stopAll, firstGoto } = require('./lib/resolve');
 const pom = require('./lib/pom');
@@ -25,6 +25,8 @@ const { createExcelData, needsExcelSetup } = require('./lib/excel-command');
 const tw = require('./lib/testwhisper');
 
 let statusItem;
+let actionsItem;
+let lastError = '';
 let currentRequest = null;
 let extContext;
 let logChannel;
@@ -73,6 +75,8 @@ let waitingForUser = 0; // notifications / pickers open → not "working"
 let poEls = null;
 let afterResolve = null;
 let stopRequested = false;
+function noteError(e) { lastError = String((e && e.message) || e || '').replace(/\s+/g, ' ').slice(0, 160); }
+
 function setStatus(state) {
   if (!statusItem) return;
   statusItem.command = 'ghostcoder.toggle';
@@ -88,7 +92,9 @@ function setStatus(state) {
     return;
   } else if (state === 'error') {
     statusItem.text = '$(warning) Ghost';
-    statusItem.tooltip = 'GhostCoder could not reach the model. Run "GhostCoder: Check Model Connection".';
+    statusItem.tooltip = lastError
+      ? `GhostCoder could not reach the model: ${lastError}\nRun "GhostCoder: Check Model Connection".`
+      : 'GhostCoder could not reach the model. Is Ollama running? Run "GhostCoder: Check Model Connection".';
   } else {
     statusItem.text = '$(sparkle) Ghost';
     statusItem.tooltip = `GhostCoder is ON (${who}). Last: ${lastResult}. Click to turn off.`;
@@ -109,8 +115,8 @@ function readRulesFile(doc) {
 // ---------- page object index ----------
 
 let poIndex = { at: 0, classes: [] };
-const PO_GLOB = '**/{pages,page,page-objects,pageobjects,pom}/**/*.{ts,js}';
-const PO_GLOB2 = '**/*{.page,Page}.{ts,js}';
+const PO_GLOB = '**/{pages,page,page-objects,page_objects,pageobjects,pom}/**/*.{ts,js,py}';
+const PO_GLOB2 = '**/*{.page,Page,_page}.{ts,js,py}';
 const EXCLUDE = '**/{node_modules,dist,build,coverage,playwright-report,test-results}/**';
 
 async function pageObjects() {
@@ -157,6 +163,12 @@ function postProcess(text, doc, position, suffix, role) {
   if (lines.length > maxLines) lines = lines.slice(0, maxLines);
   while (lines.length > 1 && lines[lines.length - 1].trim() === '') lines.pop();
   text = lines.join('\n').replace(/\s+$/, '');
+  // Python runs on its indentation: re-base the block onto this line's indent.
+  if (ctxEngine.isPython(doc.fileName, doc.languageId)) {
+    const cur = doc.lineAt(position.line).text;
+    const tabSize = Number(vscode.workspace.getConfiguration('editor', doc.uri).get('tabSize')) || 4;
+    text = fixPythonIndent(text, cur.length - cur.trimStart().length, tabSize);
+  }
   return text.trim() ? text : '';
 }
 
@@ -182,10 +194,13 @@ async function generate(doc, position, { manual, token, label, writeTest, onProg
     if (cache.has(cacheKey)) return { text: cache.get(cacheKey), cached: true };
   }
 
-  const role = ctxEngine.fileRole(doc.fileName, doc.languageId);
+  let role = ctxEngine.fileRole(doc.fileName, doc.languageId);
   let poSummary = '';
   if (['test', 'fixtures', 'page-object'].includes(role)) poSummary = ctxEngine.summary(await pageObjects());
   const task = tcTask(doc, position);
+  // A TC comment is an instruction to write a TEST. Without this a page-object file
+  // keeps its page-object rules and the model writes a class instead of a test.
+  if (task && role !== 'test' && !ctxEngine.isCodeRequest(task)) { log(`  TC comment found in a ${role} file — writing a test, not a ${role}`); role = 'test'; }
   const dataDriven = /\breadExcel\b/.test(full) || /excel|data[- ]?driven|xlsx|each row/i.test(task);
   const rootDir = wsFolder(doc) && wsFolder(doc).uri.fsPath;
   const baseUrl = role === 'test' ? readBaseUrl(rootDir) : '';
@@ -225,7 +240,8 @@ async function generate(doc, position, { manual, token, label, writeTest, onProg
       if (typeof end === 'number' && end < raw.length) { raw = raw.slice(0, end); stoppedEarly = true; }
     }
     let cleaned = ctxEngine.stripHeaderEcho(raw, header);
-    if (role === 'test' || role === 'page-object') cleaned = guardTestCode(cleaned, { todoLocators: c.get('todoForGuessedLocators'), dropImports: true, tidy: c.get('tidyTests') && role === 'test', task, known: full + '\n' + JSON.stringify(ctxEngine.poElements(await pageObjects()).map((e) => e.locator.code)) });
+    const isPy = ctxEngine.isPython(doc.fileName, doc.languageId);
+    if (role === 'test' || role === 'page-object') cleaned = guardTestCode(cleaned, { todoLocators: c.get('todoForGuessedLocators'), dropImports: !isPy, tidy: !isPy && c.get('tidyTests') && role === 'test', task, known: full + '\n' + JSON.stringify(ctxEngine.poElements(await pageObjects()).map((e) => e.locator.code)) });
     // No baseURL in playwright.config → a relative goto can't run. Use the start URL we know.
     if (role === 'test' && startUrl && !/\.goto\(/.test(prefixRaw)) {
       cleaned = cleaned.replace(/(\.goto\(\s*)(['"`])(\/[^'"`]*)\2/, (m, a, q, p) => `${a}${q}${p === '/' ? startUrl : new URL(p, startUrl).toString()}${q}`);
@@ -551,8 +567,15 @@ const provider = {
         log(`  answer arrived late (${r.text.split('\n').length} line(s)) — showing it now`);
         setTimeout(() => vscode.commands.executeCommand('editor.action.inlineSuggest.trigger'), 50);
       } else {
-        log(`  finished after you moved on (${r.text.split('\n').length} line(s)) — saved. Put the cursor back and press Alt+\\, or use "✨ Write this test".`);
-        vscode.window.setStatusBarMessage('✨ GhostCoder: suggestion ready — put the cursor back and press Alt+\\', 8000);
+        // The work is done and paid for — offer to put it in rather than throwing it away
+        // and asking the user to reproduce the exact cursor position.
+        const n = r.text.split('\n').length;
+        log(`  finished after you moved on (${n} line(s)) — offering to insert it`);
+        const choice = await vscode.window.showInformationMessage(
+          `GhostCoder: your ${n}-line suggestion is ready, but the cursor moved while it was being written.`,
+          'Insert it', 'Discard'
+        );
+        if (choice === 'Insert it') await insertSaved(doc, position, r.text);
       }
       return;
     }
@@ -562,7 +585,7 @@ const provider = {
 
 // ---------- "Write this test" (no ghost text — inserts directly) ----------
 
-const TC_LINE = /^\s*\/\/\s*((?:TC|[A-Z][A-Z0-9]+)[-_ ]?\d*)\s*[:\-–]\s*(.+?)\s*$/;
+const TC_LINE = /^\s*(?:\/\/|#)\s*((?:TC|[A-Z][A-Z0-9]+)[-_ ]?\d*)\s*[:\-–]\s*(.+?)\s*$/;
 
 function hasTestBelow(doc, line) {
   for (let l = line + 1; l < Math.min(doc.lineCount, line + 4); l++) {
@@ -580,8 +603,15 @@ function casesIn(doc) {
 }
 
 function looseCase(doc, cur) {
-  const isC = (l) => l >= 0 && l < doc.lineCount && /^\s*\/\/(?!.*(?:GhostCoder|TODO))\s*\S/.test(doc.lineAt(l).text);
-  if (!isC(cur)) return null;
+  const isC = (l) => l >= 0 && l < doc.lineCount && /^\s*(?:\/\/|#)(?!.*(?:GhostCoder|TODO))\s*\S/.test(doc.lineAt(l).text);
+  // The cursor is usually on the blank line BELOW the comment, because that is where
+  // you end up after pressing Enter. Walk up over blank lines to find it.
+  if (!isC(cur)) {
+    let up = cur;
+    while (up > 0 && !doc.lineAt(up).text.trim() && cur - up < 5) up--;
+    if (!isC(up)) return null;
+    cur = up;
+  }
   let a = cur, b = cur;
   while (isC(a - 1)) a--;
   while (isC(b + 1)) b++;
@@ -607,7 +637,10 @@ async function writeTest(uri, line) {
     if (loose) tcase = loose;
   }
   if (!tcase) {
-    return vscode.window.showInformationMessage('GhostCoder: put the cursor on a test case comment, e.g.  // TC-104: login fails with wrong password  (or // create test case for login), or select any test-case text and run "Write Test from Selection".');
+    const c = ctxEngine.isPython(doc.fileName, doc.languageId) ? '#' : '//';
+    return vscode.window.showInformationMessage(
+      `GhostCoder: I could not find a comment to work from. Put the cursor on (or just under) a comment line such as  ${c} TC-104: login fails with wrong password  or  ${c} write a GET request for https://example.com/api/users/2  — then run this again. You can also select the text and use "Write Test from Selection".`
+    );
   }
   line = tcase.startLine;
   const title = doc.lineAt(line).text.trim();
@@ -626,7 +659,7 @@ async function writeTest(uri, line) {
   }
   const position = new vscode.Position(line + 1, 0);
   const r = await vscode.window.withProgress(
-    { location: vscode.ProgressLocation.Notification, title: `GhostCoder: writing ${title.replace(/^\/\/\s*/, '')}…`, cancellable: true },
+    { location: vscode.ProgressLocation.Notification, title: `GhostCoder: writing ${title.replace(/^(?:\/\/|#)\s*/, '')}…`, cancellable: true },
     (p, token) => {
       const t0 = Date.now();
       p.report({ message: 'reading the file…' });
@@ -709,6 +742,13 @@ async function planFor(doc, tcase, { progressTitle, quietNotes } = {}) {
 // Returns true when the test was written (false → caller falls back to direct generation).
 async function writeTestFromPlan(doc, tcase) {
   const before = doc.lineAt(tcase.startLine).text;
+  // "write a function that…" is not a test case. Planning it produces Open /,
+  // TODO locators and the requested code typed into an input box, so the whole
+  // plan-and-TC-block path is skipped and the model just writes the code.
+  if (ctxEngine.isCodeRequest(tcin.caseText(tcase))) {
+    log('  this comment asks for a program, not a UI test — writing the code directly');
+    return false;
+  }
   const r = await planFor(doc, tcase);
   if (r.stopped) { log('  plan stopped'); return true; }
   if (r.error) { log('✖ plan error: ' + r.error.message); return false; }
@@ -718,8 +758,15 @@ async function writeTestFromPlan(doc, tcase) {
   plan.steps.forEach((st, i) => log(`    ${i + 1}. ${planner.sentence(st)}`));
   if (doc.lineAt(tcase.startLine).text !== before) { vscode.window.showWarningMessage('GhostCoder: the test case changed while thinking — try again.'); return true; }
   const id = tcase.id || tcin.nextId(doc.getText());
-  const code = planner.toCode(plan, { known: knownTargets(doc) });
-  const block = planner.planBlock(plan, { id, mark: tc.MARK });
+  // Python gets pytest and a # comment block; a /** */ block and test() would be
+  // a syntax error in a .py file.
+  const isPy = ctxEngine.isPython(doc.fileName, doc.languageId);
+  const code = isPy
+    ? frameworks.toPytestBlock(plan, { known: knownTargets(doc) })
+    : planner.toCode(plan, { known: knownTargets(doc) });
+  const block = isPy
+    ? planner.pyPlanBlock(plan, { id, mark: tc.MARK })
+    : planner.planBlock(plan, { id, mark: tc.MARK });
   const edit = new vscode.WorkspaceEdit();
   edit.replace(doc.uri, new vscode.Range(tcase.startLine, 0, tcase.endLine, doc.lineAt(tcase.endLine).text.length), block + '\n' + code);
   await vscode.workspace.applyEdit(edit);
@@ -748,7 +795,8 @@ async function writeTestFromSelection() {
   const role = ctxEngine.fileRole(doc.fileName, doc.languageId);
   if (role === 'test') {
     // turn the selection into a comment test case in place, then write it
-    const lines = [`// ${parsed.id || tcin.nextId(doc.getText())}: ${parsed.title}`, ...parsed.details.map((d) => `// ${d}`)];
+    const c = ctxEngine.isPython(doc.fileName, doc.languageId) ? '#' : '//';
+    const lines = [`${c} ${parsed.id || tcin.nextId(doc.getText())}: ${parsed.title}`, ...parsed.details.map((d) => `${c} ${d}`)];
     const edit = new vscode.WorkspaceEdit();
     edit.replace(doc.uri, new vscode.Range(sel.start.line, 0, sel.end.line, doc.lineAt(sel.end.line).text.length), lines.join('\n'));
     await vscode.workspace.applyEdit(edit);
@@ -822,8 +870,15 @@ async function writeTestFromPlanQuiet(doc, tcase) {
   let plan = r.plan;
   if (!plan) plan = planner.normalize({ steps: [{ action: 'open', value: '/' }, { action: 'expectVisible', target: 'TODO: page loaded' }] }, tcase.title, { title: tcase.title });
   const id = tcase.id || tcin.nextId(doc.getText());
-  const code = planner.toCode(plan, { known: knownTargets(doc) });
-  const block = planner.planBlock(plan, { id, mark: tc.MARK });
+  // Python gets pytest and a # comment block; a /** */ block and test() would be
+  // a syntax error in a .py file.
+  const isPy = ctxEngine.isPython(doc.fileName, doc.languageId);
+  const code = isPy
+    ? frameworks.toPytestBlock(plan, { known: knownTargets(doc) })
+    : planner.toCode(plan, { known: knownTargets(doc) });
+  const block = isPy
+    ? planner.pyPlanBlock(plan, { id, mark: tc.MARK })
+    : planner.planBlock(plan, { id, mark: tc.MARK });
   const edit = new vscode.WorkspaceEdit();
   edit.replace(doc.uri, new vscode.Range(tcase.startLine, 0, tcase.endLine, doc.lineAt(tcase.endLine).text.length), block + '\n' + code);
   await vscode.workspace.applyEdit(edit);
@@ -915,7 +970,7 @@ async function rebuildFromSteps(uri, testLine) {
   return text.split(/\r?\n/).some((l) => /^\s*\/\/\s*(File: .+\((test|code|utils)\)|Shape: |Existing page objects:|Every test must assert)/.test(l)) ||
     /^[ \t]*(?:test\.)?describe\([^\n]*async\s*\(\s*\{[^}]*\bpage\b/m.test(text) ||
     /^[ \t]*test\.step\(/m.test(text) ||
-    /\S[ \t]*\/\/\s*(?:TC|[A-Z][A-Z0-9]+)[-_ ]?\d+\s*[:\-–]/.test(text);
+    /\S[ \t]*(?:\/\/|#)\s*(?:TC|[A-Z][A-Z0-9]+)[-_ ]?\d+\s*[:\-–]/.test(text);
 }
 
 async function fixTestStructure(doc) {
@@ -943,7 +998,9 @@ async function afterAccept(doc) {
 
 // If the cursor is on / right after a "// TC-104: title" comment, tell the model exactly what to write.
 function tcTask(doc, position) {
-  if (ctxEngine.fileRole(doc.fileName, doc.languageId) !== 'test') return '';
+  // Any code file may hold a TC comment; restricting this to test files meant a TC
+  // comment written in a page object was silently ignored.
+  if (ctxEngine.fileRole(doc.fileName, doc.languageId) === 'test-data') return '';
   const from = Math.max(0, position.line - 8);
   const lines = [];
   for (let l = from; l <= position.line; l++) lines.push(doc.lineAt(l).text);
@@ -959,7 +1016,7 @@ function withImport(text, doc, position, full, role) {
   if (!text || role !== 'test' || !cfg().get('autoImport')) return text;
   if (/['"]@playwright\/test['"]/.test(full) || !/\b(test|expect)\s*[.(]/.test(text)) return text;
   const above = full.slice(0, doc.offsetAt(position));
-  const onlyComments = above.split('\n').every((l) => !l.trim() || /^\s*(\/\/|\/\*|\*)/.test(l));
+  const onlyComments = above.split('\n').every((l) => !l.trim() || /^\s*(\/\/|#|\/\*|\*)/.test(l));
   if (!onlyComments) return text; // import will be added at the top after you accept
   const uses = ['test', 'expect'].filter((w) => new RegExp('\\b' + w + '\\s*[.(]').test(text));
   const line = moduleStyle(doc) === 'cjs'
@@ -979,8 +1036,36 @@ function moduleStyle(doc) {
 }
 
 // Add "import { test, expect } from '@playwright/test'" when a test file uses them without importing.
+// Add the imports generated pytest code needs, if they are not already there.
+async function ensurePythonImports(doc) {
+  const text = doc.getText();
+  const want = [];
+  // os.environ.get(...) is how generated code reads a secret
+  if (/\bos\.environ\b/.test(text) && !/^\s*import\s+os\s*$/m.test(text)) want.push('import os');
+  // re.compile(...) is used by URL assertions
+  if (/\bre\.(compile|escape)\b/.test(text) && !/^\s*import\s+re\s*$/m.test(text)) want.push('import re');
+  // Page and expect come from the sync API
+  if (!/from\s+playwright\.(sync|async)_api\s+import/.test(text)) {
+    const need = ['Page', 'expect'].filter((w) => new RegExp('\\b' + w + '\\b').test(text));
+    if (need.length) want.push(`from playwright.sync_api import ${need.join(', ')}`);
+  }
+  if (!want.length) return false;
+  // Insert below a shebang or a module docstring, never above it
+  let at = 0;
+  const head = text.match(/^(#![^\n]*\n)?(\s*(?:"""[\s\S]*?"""|'''[\s\S]*?''')\s*\n)?/);
+  if (head) at = head[0].length;
+  const edit = new vscode.WorkspaceEdit();
+  edit.insert(doc.uri, doc.positionAt(at), want.join('\n') + '\n' + (text.slice(at).startsWith('\n') ? '' : '\n'));
+  await vscode.workspace.applyEdit(edit);
+  log('  added Python import line(s): ' + want.join(', '));
+  return true;
+}
+
 async function ensurePlaywrightImport(doc) {
   const text = doc.getText();
+  // Python: generated code calls expect(...), which used to match the JS check
+  // below and insert a TypeScript import line into the .py file.
+  if (ctxEngine.isPython(doc.fileName, doc.languageId)) return ensurePythonImports(doc);
   if (/['"]@playwright\/test['"]/.test(text)) return false;
   if (!/\b(test|expect)\s*[.(]/.test(text)) return false;
   const uses = ['test', 'expect'].filter((w) => new RegExp('\\b' + w + '\\s*[.(]').test(text));
@@ -1119,6 +1204,7 @@ const FW = {
   cypress: { label: 'Cypress (JavaScript)', dir: 'cypress', file: (b) => `${b}.cy.js` },
   wdio: { label: 'WebdriverIO (JavaScript, Mocha)', dir: 'webdriverio', file: (b) => `${b}.e2e.js` },
   selenium: { label: 'Selenium (Java, JUnit 5)', dir: 'selenium', file: null },
+  pytest: { label: 'Playwright (Python, pytest)', dir: 'pytest', file: (b) => `test_${String(b).replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toLowerCase() || 'cases'}.py` },
 };
 
 async function exportFramework(uri, fwKey) {
@@ -1153,7 +1239,8 @@ async function exportFramework(uri, fwKey) {
     file = path.join(outDir, r.className + '.java');
     code = r.code;
   } else {
-    code = (fwKey === 'cypress' ? frameworks.toCypress : frameworks.toWdio)(plans, { known, title: base });
+    const emit = fwKey === 'cypress' ? frameworks.toCypress : fwKey === 'pytest' ? frameworks.toPytest : frameworks.toWdio;
+    code = emit(plans, { known, title: base });
     file = path.join(outDir, FW[fwKey].file(base));
   }
   fs.mkdirSync(outDir, { recursive: true });
@@ -1755,6 +1842,249 @@ async function diagnose() {
 
 // ---------- activate ----------
 
+// A 1.5B model cannot hold the JSON plan format and a Playwright test in its head at
+// once: it answers, the answer is unusable, and the whole feature looks broken. Say so
+// once rather than letting the user conclude the extension is at fault.
+function modelParamsB(name) {
+  const m = /[:\-_](\d+(?:\.\d+)?)\s*b\b/i.exec(String(name || ''));
+  return m ? parseFloat(m[1]) : null;
+}
+
+async function warnIfModelTooSmall(context) {
+  const c = cfg();
+  if (c.get('provider') === 'openai') return;
+  const model = c.get('model');
+  const size = modelParamsB(model);
+  if (size === null || size >= 3) return;
+  if (context.globalState.get('ghostcoder.smallModelWarned') === model) return;
+  await context.globalState.update('ghostcoder.smallModelWarned', model);
+  log(`! ${model} is about ${size}B. Writing tests reliably needs roughly 7B or more.`);
+  const pick = await vscode.window.showWarningMessage(
+    `GhostCoder: ${model} is a ${size}B model. It is fast, but too small to write a working Playwright test reliably — you will mostly get empty or broken answers. A 7B coding model is the smallest that works well.`,
+    'Show me how to switch', 'Keep this model'
+  );
+  if (pick === 'Show me how to switch') {
+    log('  run this in a terminal, then pick it in GhostCoder: Setup');
+    log('    ollama pull qwen2.5-coder:7b');
+    logChannel.show(true);
+    await vscode.commands.executeCommand('ghostcoder.setup');
+  }
+}
+
+// Put a finished suggestion into the file at the position it was written for.
+// Used when the answer arrives after the cursor has moved on.
+async function insertSaved(doc, position, text) {
+  const at = new vscode.Position(Math.min(position.line, Math.max(0, doc.lineCount - 1)), 0);
+  const body = String(text).replace(/^\n+/, '').replace(/\s+$/, '') + '\n';
+  const edit = new vscode.WorkspaceEdit();
+  edit.insert(doc.uri, at, body);
+  await vscode.workspace.applyEdit(edit);
+  await afterAccept(doc);
+  const ed = await vscode.window.showTextDocument(doc, { preview: false });
+  const last = Math.min(doc.lineCount - 1, at.line + body.split('\n').length + 10);
+  ed.revealRange(new vscode.Range(at.line, 0, last, 0), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+  log(`  inserted the saved suggestion (${body.split('\n').length - 1} line(s))`);
+}
+
+// The whole document, by offset. Building the range from doc.lineCount - 1 ends it at
+// the START of the already-empty last line of a file that ends in a newline, so writing
+// text that also ends in a newline leaves two of them — pylint C0305, "trailing newlines".
+function wholeDoc(doc) {
+  return new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
+}
+
+// Exactly one newline at the end, never none and never two.
+function oneFinalNewline(text) {
+  return text.replace(/\s*$/, '') + '\n';
+}
+
+// ---------- "GhostCoder Actions" ----------
+// One always-visible entry point. The editor title bar hides buttons behind "..."
+// and a `when` clause can quietly match nothing, so this lives in the status bar
+// where it is always present, and lists every action as plain readable text.
+const GHOST_ACTIONS = [
+  { label: '$(wrench) Fix Errors in This File', description: 'Use the errors the editor reports and repair them', command: 'ghostcoder.fixErrors' },
+  { label: '$(list-tree) Fix Indentation', description: 'Re-indent this file cleanly (no model, instant)', command: 'ghostcoder.fixIndentation' },
+  { label: '$(checklist) Fix Lint Warnings', description: 'Docstrings, long lines, blank lines, trailing spaces (no model)', command: 'ghostcoder.fixLint' },
+  { label: '$(sparkle) Write This Test', description: 'Turn the TC comment under the cursor into a test', command: 'ghostcoder.writeTest' },
+  { label: '$(selection) Write Test from Selection', description: 'Turn selected test-case text into a test', command: 'ghostcoder.writeTestFromSelection' },
+  { label: '$(comment) Add Test Case Comments', description: 'Write plain-English TC blocks above each test', command: 'ghostcoder.addTestCases' },
+  { label: '$(repo-forked) Convert to Cypress / Selenium / WDIO / pytest', description: 'Export the tests in another framework', command: 'ghostcoder.exportFramework' },
+  { label: '$(symbol-class) Convert to Page Object Model', description: 'Pull locators out into a page object', command: 'ghostcoder.convertToPom' },
+  { label: '$(table) Export Test Cases (CSV / Markdown)', description: 'For Jira, Excel or a test management tool', command: 'ghostcoder.exportTestCases' },
+  { label: '$(search) Resolve TODO Locators', description: 'Replace TODO locators with real, verified ones', command: 'ghostcoder.resolveLocators' },
+  { label: '$(browser) Capture Page Locators', description: 'Open the app and collect locators from it', command: 'ghostcoder.capturePage' },
+  { label: '$(play) Run This File', description: 'Run the tests in this file', command: 'ghostcoder.runFile' },
+  { label: '$(gear) Setup / Check Model Connection', description: 'Pick the local model and test it', command: 'ghostcoder.setup' },
+];
+
+async function showActions() {
+  const ed = vscode.window.activeTextEditor;
+  const name = ed ? path.basename(ed.document.fileName) : 'no file open';
+  const pick = await vscode.window.showQuickPick(GHOST_ACTIONS, {
+    title: `GhostCoder — ${name}`,
+    placeHolder: 'Pick what you want GhostCoder to do',
+    matchOnDescription: true,
+  });
+  if (!pick) return;
+  await vscode.commands.executeCommand(pick.command);
+}
+
+// ---------- "Fix indentation" ----------
+// Deterministic: no model, no network. Python goes through reindentPython;
+// anything else is handed to whatever formatter the user already has installed.
+async function fixIndentation() {
+  const ed = vscode.window.activeTextEditor;
+  if (!ed) return vscode.window.showInformationMessage('GhostCoder: open a file first.');
+  const doc = ed.document;
+
+  if (!ctxEngine.isPython(doc.fileName, doc.languageId)) {
+    await vscode.commands.executeCommand('editor.action.formatDocument');
+    return;
+  }
+
+  const tabSize = Number(ed.options.tabSize) || 4;
+  const sel = ed.selection;
+  // A selection re-indents on its own; otherwise the whole file does
+  const whole = sel.isEmpty;
+  const range = whole
+    ? wholeDoc(doc)
+    : new vscode.Range(sel.start.line, 0, sel.end.line, doc.lineAt(sel.end.line).text.length);
+
+  const before = doc.getText(range);
+  const after = reindentPython(before, tabSize);
+  if (after === before) return vscode.window.showInformationMessage('GhostCoder: the indentation already looks consistent.');
+
+  const edit = new vscode.WorkspaceEdit();
+  edit.replace(doc.uri, range, after);
+  await vscode.workspace.applyEdit(edit);
+
+  const changed = before.split('\n').filter((l, i) => l !== after.split('\n')[i]).length;
+  log(`✓ fixed indentation on ${changed} line(s)${whole ? '' : ' in the selection'}`);
+  vscode.window.showInformationMessage(`GhostCoder: re-indented ${changed} line(s). Nothing else in the file was changed.`);
+}
+
+// ---------- "Fix lint warnings" ----------
+// Everything a strict linter (pylint / pycodestyle) complains about that can be
+// repaired without guessing: missing docstrings, over-long lines, blank lines
+// around definitions, trailing whitespace, a missing final newline, and the
+// invalid `class X(page: Page):` shape a model sometimes writes.
+async function fixLint() {
+  const ed = vscode.window.activeTextEditor;
+  if (!ed) return vscode.window.showInformationMessage('GhostCoder: open a file first.');
+  const doc = ed.document;
+  if (!ctxEngine.isPython(doc.fileName, doc.languageId)) {
+    return vscode.window.showInformationMessage('GhostCoder: this clean-up is for Python files. For JavaScript or TypeScript use your formatter (Shift+Alt+F).');
+  }
+  const tabSize = Number(ed.options.tabSize) || 4;
+  const maxLen = cfg().get('pythonMaxLineLength') || 100;
+  const before = doc.getText();
+  const after = fixPythonLint(reindentPython(before, tabSize), { maxLen, tabSize });
+  if (after === before) return vscode.window.showInformationMessage('GhostCoder: nothing to tidy — this file already looks clean.');
+  const edit = new vscode.WorkspaceEdit();
+  edit.replace(doc.uri, wholeDoc(doc), oneFinalNewline(after));
+  await vscode.workspace.applyEdit(edit);
+  log('✓ tidied the file: docstrings, line length, blank lines, trailing spaces');
+  vscode.window.showInformationMessage('GhostCoder: tidied the file. Undo with Ctrl+Z if it is not what you wanted.');
+}
+
+// ---------- "Fix errors" ----------
+// Reads the errors the editor itself is reporting, repairs what can be repaired
+// deterministically, and only then asks the model about whatever is left.
+async function fixErrors() {
+  const ed = vscode.window.activeTextEditor;
+  if (!ed) return vscode.window.showInformationMessage('GhostCoder: open a file first.');
+  const doc = ed.document;
+  logChannel.show(true);
+
+  const diags = vscode.languages
+    .getDiagnostics(doc.uri)
+    .filter((d) => d.severity === vscode.DiagnosticSeverity.Error || d.severity === vscode.DiagnosticSeverity.Warning);
+  if (!diags.length) return vscode.window.showInformationMessage('GhostCoder: the editor is not reporting any problems in this file.');
+
+  log(`→ fix errors: ${diags.length} problem(s) reported in ${path.basename(doc.fileName)}`);
+  const isPy = ctxEngine.isPython(doc.fileName, doc.languageId);
+  const text = doc.getText();
+
+  // Step 1 — the common wreck: JavaScript written into a .py file by an older build.
+  if (isPy && /^\s*\/\*\*|\bawait\s|\btest\s*\(|\}\s*\)\s*;/m.test(text)) {
+    const go = await vscode.window.showWarningMessage(
+      'GhostCoder: this Python file contains JavaScript-style code (/** */ blocks, await, test(...)). That is what most of these errors are. Rewrite those parts as pytest?',
+      'Rewrite as pytest', 'Leave it'
+    );
+    if (go !== 'Rewrite as pytest') return;
+  }
+
+  // Step 2 — indentation, which is free to fix and often the whole problem
+  if (isPy) {
+    const tabSize = Number(ed.options.tabSize) || 4;
+    const reindented = fixPythonLint(reindentPython(text, tabSize), { maxLen: cfg().get('pythonMaxLineLength') || 100, tabSize });
+    if (reindented !== text) {
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(doc.uri, wholeDoc(doc), oneFinalNewline(reindented));
+      await vscode.workspace.applyEdit(edit);
+      log('  re-indented and tidied the file first');
+      await sleep(400); // let the language server re-check before we count again
+    }
+  }
+
+  const left = vscode.languages
+    .getDiagnostics(doc.uri)
+    .filter((d) => d.severity === vscode.DiagnosticSeverity.Error || d.severity === vscode.DiagnosticSeverity.Warning);
+  if (!left.length) {
+    log('✓ all problems cleared without asking the model');
+    return vscode.window.showInformationMessage('GhostCoder: fixed — the editor is no longer reporting problems in this file.');
+  }
+
+  // Step 3 — hand the remaining problems to the model, with the code and the real messages
+  const list = left
+    .slice(0, 40)
+    .map((d) => `line ${d.range.start.line + 1}: ${d.message.replace(/\s+/g, ' ')}`)
+    .join('\n');
+  const lang = isPy ? 'Playwright Python (pytest)' : 'Playwright TypeScript';
+  const current = doc.getText();
+  const prompt =
+    `You are fixing a ${lang} file. The editor reports these problems:\n${list}\n\n` +
+    `Rewrite the whole file so those problems are gone. Keep every test and every comment. ` +
+    `Change nothing that is not needed to fix a reported problem. Do not add explanations. ` +
+    `Reply with the complete corrected file and nothing else.\n\n--- FILE ---\n${current}\n--- END ---\n`;
+
+  const opts = await providerOpts();
+  const t0 = Date.now();
+  if (currentRequest) currentRequest.abort();
+  const res = await vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: `GhostCoder: fixing ${left.length} problem(s)…`, cancellable: true },
+    async (p, token) => {
+      const req = providers.complete(opts, prompt, '');
+      currentRequest = req;
+      setStatus('loading');
+      const tick = setInterval(() => p.report({ message: `${Math.round((Date.now() - t0) / 1000)}s` }), 1000);
+      const limit = setTimeout(() => req.abort(), (cfg().get('writeTestTimeoutSec') || 180) * 1000);
+      const sub = token && typeof token.onCancellationRequested === 'function' ? token.onCancellationRequested(() => req.abort()) : null;
+      try { return { raw: await req.promise }; } catch (e) { return { error: e }; } finally {
+        clearInterval(tick); clearTimeout(limit); if (sub) sub.dispose();
+        if (currentRequest === req) currentRequest = null;
+        setStatus('idle');
+      }
+    }
+  );
+  if (res.error) { log('✖ fix errors: ' + res.error.message); return vscode.window.showWarningMessage('GhostCoder: could not fix the errors — ' + res.error.message); }
+
+  // Strip a markdown fence if the model wrapped the file in one
+  let out = String(res.raw || '').replace(/^\s*```[a-zA-Z]*\s*\n?/, '').replace(/\n?\s*```\s*$/, '').trim();
+  if (!out || out.length < Math.min(40, current.length / 4)) {
+    log('✖ the reply was too short to be the file — nothing changed');
+    return vscode.window.showWarningMessage('GhostCoder: the model did not return a usable file, so nothing was changed.');
+  }
+  if (isPy) out = reindentPython(out, Number(ed.options.tabSize) || 4);
+
+  const edit = new vscode.WorkspaceEdit();
+  edit.replace(doc.uri, wholeDoc(doc), oneFinalNewline(out));
+  await vscode.workspace.applyEdit(edit);
+  log(`← rewrote the file in ${((Date.now() - t0) / 1000).toFixed(1)}s — check the Problems panel`);
+  vscode.window.showInformationMessage('GhostCoder: rewrote the file to clear the reported problems. Check the Problems panel, and undo with Ctrl+Z if it is not what you wanted.');
+}
+
 function activate(context) {
   extContext = context;
   logChannel = vscode.window.createOutputChannel('GhostCoder');
@@ -1763,8 +2093,16 @@ function activate(context) {
   statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   statusItem.command = 'ghostcoder.toggle';
   statusItem.show();
+  // Always-visible actions button — never depends on a menu `when` clause matching
+  actionsItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 101);
+  actionsItem.text = '$(tools) GhostCoder';
+  actionsItem.tooltip = 'GhostCoder actions — fix errors, fix indentation, write tests, convert frameworks (Ctrl+Alt+G)';
+  actionsItem.command = 'ghostcoder.actions';
+  actionsItem.show();
+  context.subscriptions.push(actionsItem);
   trackUserWaits(vscode.window);
   setStatus('idle');
+  warnIfModelTooSmall(context).catch(() => {});
   if (typeof vscode.window.registerTreeDataProvider === 'function') {
     panel = sidepanel.createProvider(vscode, {
       findFiles: () => vscode.workspace.findFiles('**/*.{spec,test,setup,cy,e2e}.{ts,js,mjs,cjs,tsx,jsx}', EXCLUDE, 2000),
@@ -1808,6 +2146,10 @@ function activate(context) {
     vscode.commands.registerCommand('ghostcoder.checkModel', checkModel),
     vscode.commands.registerCommand('ghostcoder.diagnose', diagnose),
     vscode.commands.registerCommand('ghostcoder.showLog', () => logChannel.show(true)),
+    vscode.commands.registerCommand('ghostcoder.actions', () => showActions()),
+    vscode.commands.registerCommand('ghostcoder.fixLint', () => busy(() => fixLint())),
+    vscode.commands.registerCommand('ghostcoder.fixIndentation', () => busy(() => fixIndentation())),
+    vscode.commands.registerCommand('ghostcoder.fixErrors', () => busy(() => fixErrors())),
     vscode.commands.registerCommand('ghostcoder.resolveLocators', () => { logChannel.show(true); return busy(() => resolveLocators(context, poEls, afterResolve, log)); }),
     vscode.commands.registerCommand('ghostcoder.stop', stopEverything),
     vscode.commands.registerCommand('ghostcoder.convertToPom', () => convertToPom(context, poEls, afterResolve)),
