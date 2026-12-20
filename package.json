@@ -1,8 +1,8 @@
 {
   "name": "ghostcoder-for-qa",
   "displayName": "GhostCoder for QA",
-  "description": "AI ghost-text for test automation: writes Playwright tests with dummy locators, captures real locators from the browser and source code (with your permission), adds plain-English test cases, and sets up Excel data-driven tests. Works with a local Ollama model or any OpenAI-compatible API. With testwhisper: security checks of your test site and security test cases (OWASP Top 10).",
-  "version": "1.12.0",
+  "description": "AI ghost-text for test automation, in TypeScript or Python. Whole Playwright or pytest tests from a plain-English comment, real verified locators, page objects, Excel data-driven tests, and one-click fixes for errors, indentation and lint. Local Ollama or OpenAI-compatible API.",
+  "version": "1.12.1",
   "publisher": "ghostcoder-qa",
   "license": "MIT",
   "author": {
@@ -52,7 +52,8 @@
     "security",
     "owasp",
     "python",
-    "pytest"
+    "pytest",
+    "playwright python"
   ],
   "engines": {
     "vscode": "^1.80.0"

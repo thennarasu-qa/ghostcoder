@@ -9,13 +9,16 @@
 
 GhostCoder is AI ghost text for test automation. It runs on a free local model through Ollama, or on any OpenAI-compatible API.
 
-It covers six things:
+**TypeScript or Python.** A `// TC-104:` comment in a `.spec.ts` file gives you a Playwright test; a `# TC-104:` comment in a `.py` file gives you a pytest one.
+
+It covers seven things:
 1. Writes whole Playwright tests from a comment. Any locator it doesn't know yet becomes a clearly marked dummy: `page.locator('TODO: email input')`.
 2. Opens a browser, only with your permission, to replace those dummies with real, verified locators. It also reads your source code for hidden error messages and validation rules.
 3. Reuses your existing page objects before anything else, and can generate new ones.
 4. Writes a plain-English test case above every test (steps, test data, expected results) and exports them all to Excel (CSV) and Markdown.
 5. Sets up Excel data-driven tests: a reader utility that needs no npm package, plus a sample `.xlsx` with valid, negative and boundary rows.
 6. Understands the kind of file you're in (tests, page objects, utils, JSON test data, config, CI, `.env`) and follows the right rules for it.
+7. Fixes what it finds: errors your editor reports, Python indentation, and lint warnings such as missing docstrings and over-long lines.
 
 ## Setup (Windows, Mac or Linux)
 
@@ -171,18 +174,30 @@ Locators only in pages/*.page.ts.
 
 With Ollama, your code never leaves your machine. The browser opens only after you click **Open browser**. Credentials are always read from `process.env`, and the plugin never writes them into code or test data.
 
-## v0.8.0
-- Plain request comments work as test cases (`// create test case for login`).
-- **🧪 More scenarios** CodeLens: adds negative tests (wrong password, each field empty) and boundary tests (256-character input) below a test, each with its own plain-English steps.
-- New plan steps: `Verify the page has no accessibility violations` (axe; needs `npm i -D @axe-core/playwright`, import added automatically) and `Verify the page matches the saved screenshot` (`toHaveScreenshot`).
-- Fix: the spinner / Stop button no longer stays on after the code is written while a GhostCoder message is still open.
+## v1.12.0
 
-## v0.9.0
-- **Login once** — `GhostCoder: Set Up Login Once`: creates `tests/auth.setup.ts` (logs in with `APP_USERNAME` / `APP_PASSWORD` given at run time — never stored), adds a `setup` project to `playwright.config`, keeps `playwright/.auth/` and `.env` out of git, writes an empty `.env.example`, and makes login tests start logged out. The setup file's locators are filled by 🔍 Resolve like any other test.
-- **API tests** — `GhostCoder: Create API Tests`: select a `curl` command (or right-click an OpenAPI/Swagger `.json` / `.yaml` file). One Playwright `request` test per call/operation with sample bodies and the expected status code. Tokens, API keys and `-u user:pass` become `process.env.API_TOKEN` etc. — no secrets in code.
-- **Export** — Excel `.xlsx` (Test Cases + Steps sheets), **TestRail** CSV (template "Test Case (Steps)"), **Xray** CSV (Jira Test Case Importer), or CSV + Markdown.
-- **Setup wizard** — runs on first install (or `GhostCoder: Setup Wizard`): checks Ollama, picks the best coder model, offers a bigger model just for understanding test cases, installs Playwright if missing.
-- In plain-English steps, `Enter "$APP_PASSWORD" in the password input` reads the value from the environment.
+**Playwright with Python and pytest.** A `# TC-104:` comment in a `.py` file now writes a real pytest test: `def test_…(page: Page)`, the snake_case API (`get_by_role`, `get_by_label`), `expect()` from `playwright.sync_api`, and secrets read from `os.environ`. `test_*.py`, `*_test.py`, `conftest.py` and `pages/*.py` each get the right rules, Python page objects are indexed, and **pytest is a new export target** with real Python locators instead of flattened CSS.
+
+Four things that made Python unusable before are fixed: `#` comments were not recognised as test cases, generated code was JavaScript inside a `.py` file, the TypeScript Playwright import was inserted into Python files, and indentation was never corrected.
+
+**A comment asking for a program now gets a program.** `// write a function that reverses a string` writes that function. It used to go through the test planner and come back as a browser test that typed the function's own source into an input box. Comments about clicking, a page or a form still become Playwright tests.
+
+**The buttons are findable.** A labelled **GhostCoder** menu in the editor title bar, a **GhostCoder** button in the status bar, and `Ctrl+Alt+G`. The old icon-only buttons were hidden in the editor's overflow menu, and their filename filters left page-object files with no buttons at all. Three new actions:
+- **Fix Errors in This File** — reads the problems your editor reports, repairs what can be repaired without a model, then asks the model only about the rest.
+- **Fix Indentation** — re-indents a Python file cleanly. No model, instant.
+- **Fix Lint Warnings** — missing docstrings, over-long lines, blank lines around definitions, trailing whitespace and trailing newlines, and the invalid `class X(page: Page):` shape a model sometimes writes.
+
+**Also:** fill-in-the-middle is sent only to code models, so a chat model no longer fails with `does not support insert`; the request timeout is 240 seconds, which a 7B model on a CPU needs; and the status bar says why the model could not be reached instead of a generic error.
+
+JavaScript and TypeScript behaviour is unchanged.
+
+## v1.2.0
+- **Security testing** with testwhisper 0.4.0: 🔒 Security cases button and **Security Check of the Test Site**. See "Security testing with testwhisper" above.
+
+
+## v1.1.0
+- **Less typing in plain-English test cases** — in testwhisper projects: the whole test case from its title, titles and steps finished as you type, instant suggestions with the real names of your app, and ⚡ Write steps / ✨ Write with AI / ▶ Run / ➕ Negative & boundary buttons. See "Plain-English test cases (.md) with testwhisper" above.
+
 
 ## v1.0.0
 - **Other frameworks** — `🔁 Cypress / Selenium / WDIO` above any test file with plain-English steps (or `GhostCoder: Export Tests to Cypress / Selenium / WebdriverIO`). Writes `exports/cypress/<name>.cy.js`, `exports/selenium/<Name>Test.java` (JUnit 5) or `exports/webdriverio/<name>.e2e.js`. Locators you already resolved are translated (CSS / XPath); unresolved ones stay as `TODO:`. Passwords given as `$APP_PASSWORD` stay environment reads (`Cypress.env`, `System.getenv`, `process.env`).
@@ -208,11 +223,20 @@ Until it is published to npm, run it from the repository: `node path/to/ghostcod
   with: { name: test-cases, path: test-cases }
 ```
 
-## v1.1.0
-- **Less typing in plain-English test cases** — in testwhisper projects: the whole test case from its title, titles and steps finished as you type, instant suggestions with the real names of your app, and ⚡ Write steps / ✨ Write with AI / ▶ Run / ➕ Negative & boundary buttons. See "Plain-English test cases (.md) with testwhisper" above.
 
-## v1.2.0
-- **Security testing** with testwhisper 0.4.0: 🔒 Security cases button and **Security Check of the Test Site**. See "Security testing with testwhisper" above.
+## v0.9.0
+- **Login once** — `GhostCoder: Set Up Login Once`: creates `tests/auth.setup.ts` (logs in with `APP_USERNAME` / `APP_PASSWORD` given at run time — never stored), adds a `setup` project to `playwright.config`, keeps `playwright/.auth/` and `.env` out of git, writes an empty `.env.example`, and makes login tests start logged out. The setup file's locators are filled by 🔍 Resolve like any other test.
+- **API tests** — `GhostCoder: Create API Tests`: select a `curl` command (or right-click an OpenAPI/Swagger `.json` / `.yaml` file). One Playwright `request` test per call/operation with sample bodies and the expected status code. Tokens, API keys and `-u user:pass` become `process.env.API_TOKEN` etc. — no secrets in code.
+- **Export** — Excel `.xlsx` (Test Cases + Steps sheets), **TestRail** CSV (template "Test Case (Steps)"), **Xray** CSV (Jira Test Case Importer), or CSV + Markdown.
+- **Setup wizard** — runs on first install (or `GhostCoder: Setup Wizard`): checks Ollama, picks the best coder model, offers a bigger model just for understanding test cases, installs Playwright if missing.
+- In plain-English steps, `Enter "$APP_PASSWORD" in the password input` reads the value from the environment.
+
+
+## v0.8.0
+- Plain request comments work as test cases (`// create test case for login`).
+- **🧪 More scenarios** CodeLens: adds negative tests (wrong password, each field empty) and boundary tests (256-character input) below a test, each with its own plain-English steps.
+- New plan steps: `Verify the page has no accessibility violations` (axe; needs `npm i -D @axe-core/playwright`, import added automatically) and `Verify the page matches the saved screenshot` (`toHaveScreenshot`).
+- Fix: the spinner / Stop button no longer stays on after the code is written while a GhostCoder message is still open.
 
 ## Website and contact
 
