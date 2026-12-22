@@ -6,7 +6,7 @@ VERSION=$(node -p "require('./package.json').version")
 OUT="ghostcoder-for-qa-$VERSION.vsix"
 TMP=$(mktemp -d)
 mkdir -p "$TMP/extension/lib" "$TMP/extension/media" "$TMP/extension/bin"
-cp package.json extension.js README.md LICENSE.txt "$TMP/extension/"
+cp package.json extension.js README.md LICENSE.txt CHANGELOG.md "$TMP/extension/"
 cp lib/*.js "$TMP/extension/lib/"
 cp media/* "$TMP/extension/media/"
 cp bin/*.js "$TMP/extension/bin/" 2>/dev/null || true
@@ -15,4 +15,18 @@ sed "s/{{VERSION}}/$VERSION/" packaging/extension.vsixmanifest.template > "$TMP/
 rm -f "$OUT"
 (cd "$TMP" && zip -qrX "$OLDPWD/$OUT" '[Content_Types].xml' extension.vsixmanifest extension)
 rm -rf "$TMP"
+
+# The Marketplace reads the listing icon from the Icons.Default asset, not from
+# package.json. Without this check a missing asset ships silently: the icon is
+# right in VS Code and the gallery shows its placeholder.
+for want in \
+  'Microsoft.VisualStudio.Services.Icons.Default' \
+  'Microsoft.VisualStudio.Services.Content.Details' \
+  'Microsoft.VisualStudio.Services.Content.Changelog'; do
+  unzip -p "$OUT" extension.vsixmanifest | grep -q "$want" \
+    || { echo "BUILD FAILED: $want missing from extension.vsixmanifest"; rm -f "$OUT"; exit 1; }
+done
+unzip -l "$OUT" | grep -q 'extension/media/icon.png' \
+  || { echo "BUILD FAILED: media/icon.png not in the package"; rm -f "$OUT"; exit 1; }
+
 echo "Built $OUT"

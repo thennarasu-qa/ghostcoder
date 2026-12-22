@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.12.2
+
+- Fixed the extension logo showing as a blank placeholder on the Visual Studio Marketplace. The icon was always inside the package and always correct in VS Code itself, but the gallery reads the listing icon from an asset entry in the VSIX manifest, and that entry was never written.
+- The listing now also carries a Changelog tab, the dark gallery banner, and Repository, Issues and Learn-more links.
+- The build now fails if the icon or the listing assets are missing, so this cannot ship unnoticed again.
+
+## 1.12.1
+
+- The listing page now says what 1.12.0 actually added, newest first.
+
 ## 1.12.0
 
 The first release with full Playwright + Python + pytest support, and a set of fixes for

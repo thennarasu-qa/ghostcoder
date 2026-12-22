@@ -2,7 +2,7 @@
   "name": "ghostcoder-for-qa",
   "displayName": "GhostCoder for QA",
   "description": "AI ghost-text for test automation, in TypeScript or Python. Whole Playwright or pytest tests from a plain-English comment, real verified locators, page objects, Excel data-driven tests, and one-click fixes for errors, indentation and lint. Local Ollama or OpenAI-compatible API.",
-  "version": "1.12.1",
+  "version": "1.12.2",
   "publisher": "ghostcoder-qa",
   "license": "MIT",
   "author": {
