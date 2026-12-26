@@ -17,12 +17,12 @@
       <Property Id="Microsoft.VisualStudio.Services.Branding.Color" Value="#0F172A" />
       <Property Id="Microsoft.VisualStudio.Services.Branding.Theme" Value="dark" />
       <Property Id="Microsoft.VisualStudio.Services.EnableMarketplaceQnA" Value="true" />
-      <Property Id="Microsoft.VisualStudio.Services.Links.Source" Value="https://github.com/tarasu2008Guidesly/ghostcoder" />
-      <Property Id="Microsoft.VisualStudio.Services.Links.Getstarted" Value="https://github.com/tarasu2008Guidesly/ghostcoder" />
-      <Property Id="Microsoft.VisualStudio.Services.Links.GitHub" Value="https://github.com/tarasu2008Guidesly/ghostcoder" />
-      <Property Id="Microsoft.VisualStudio.Services.Links.Support" Value="https://github.com/tarasu2008Guidesly/ghostcoder/issues" />
+      <Property Id="Microsoft.VisualStudio.Services.Links.Source" Value="https://github.com/thennarasu-qa/ghostcoder" />
+      <Property Id="Microsoft.VisualStudio.Services.Links.Getstarted" Value="https://github.com/thennarasu-qa/ghostcoder" />
+      <Property Id="Microsoft.VisualStudio.Services.Links.GitHub" Value="https://github.com/thennarasu-qa/ghostcoder" />
+      <Property Id="Microsoft.VisualStudio.Services.Links.Support" Value="https://github.com/thennarasu-qa/ghostcoder/issues" />
       <Property Id="Microsoft.VisualStudio.Services.Links.Learn" Value="https://whisperstudio.pro/ghostcoder/" />
-      <Property Id="Microsoft.VisualStudio.Code.SponsorLink" Value="https://github.com/sponsors/tarasu2008Guidesly" />
+      <Property Id="Microsoft.VisualStudio.Code.SponsorLink" Value="https://github.com/sponsors/thennarasu-qa" />
     </Properties>
     <License>extension/LICENSE.txt</License>
     <Icon>extension/media/icon.png</Icon>

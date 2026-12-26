@@ -1,4 +1,4 @@
-<p align="center"><img src="https://raw.githubusercontent.com/tarasu2008Guidesly/ghostcoder/main/media/logo-wide.png" alt="GhostCoder for QA" width="600"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/thennarasu-qa/ghostcoder/main/media/logo-wide.png" alt="GhostCoder for QA" width="600"></p>
 
 # GhostCoder for QA
 
